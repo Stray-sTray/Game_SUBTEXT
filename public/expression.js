@@ -26,20 +26,82 @@ export function expressionScores(categories) {
   return { valence: positive - negative, arousal };
 }
 
-export function createValenceCalibration() {
-  const reference = [];
+export const calibrationDuration = 3000;
+const frameGap = 550;
+const trackingGap = 1500;
+
+function facePosition(landmarks) {
+  const left = landmarks?.[33];
+  const right = landmarks?.[263];
+  if (!left || !right) return null;
+  const span = Math.hypot(right.x - left.x, right.y - left.y);
+  if (!Number.isFinite(span) || span < .025) return null;
+  return { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2, span };
+}
+
+function median(samples, key) {
+  const values = samples.map(sample => sample[key]).sort((a, b) => a - b);
+  return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+}
+
+export function createFaceCalibration() {
+  let reference = [];
+  let anchor;
   let baseline;
-  let smoothed = 0;
-  return function calibrate(raw) {
-    if (baseline === undefined) {
-      reference.push(raw);
-      if (reference.length < 10) return null;
-      reference.sort((a, b) => a - b);
-      baseline = (reference[4] + reference[5]) / 2;
+  let lastSeen = null;
+  let smoothedValence = 0;
+  let smoothedArousal = 0;
+  let calibrationId = 0;
+
+  function reset() {
+    reference = [];
+    anchor = undefined;
+    baseline = undefined;
+    lastSeen = null;
+    smoothedValence = 0;
+    smoothedArousal = 0;
+  }
+
+  function update(scores, landmarks, now) {
+    const position = scores && facePosition(landmarks);
+    const gap = lastSeen === null ? 0 : now - lastSeen;
+    if (gap >= trackingGap) reset();
+    if (!position) {
+      reference = [];
+      anchor = undefined;
+      return { state: 'searching' };
     }
-    const delta = raw - baseline;
-    const sensitivity = Math.sign(delta) * Math.min(1, Math.max(0, Math.abs(delta) - .012) / .18);
-    smoothed += .55 * (sensitivity - smoothed);
-    return smoothed;
-  };
+    lastSeen = now;
+
+    if (!baseline) {
+      const moved = anchor && (Math.hypot(position.x - anchor.position.x, position.y - anchor.position.y)
+        > .45 * anchor.position.span || Math.abs(position.span / anchor.position.span - 1) > .25);
+      const expressionChanged = anchor && (Math.abs(scores.valence - anchor.scores.valence) > .13
+        || Math.abs(scores.arousal - anchor.scores.arousal) > .3);
+      if (!anchor || gap >= frameGap || moved || expressionChanged) {
+        reference = [];
+        anchor = { now, position, scores };
+      }
+      reference.push(scores);
+      const elapsed = now - anchor.now;
+      if (elapsed < calibrationDuration || reference.length < 12) {
+        return { state: 'calibrating', remainingMs: Math.max(0, calibrationDuration - elapsed) };
+      }
+      baseline = { valence: median(reference, 'valence'), arousal: median(reference, 'arousal') };
+      calibrationId++;
+      reference = [];
+      anchor = undefined;
+      return { state: 'ready', calibrationId, valence: 0, arousal: 0 };
+    }
+
+    const delta = scores.valence - baseline.valence;
+    const valence = Math.sign(delta) * Math.min(1, Math.max(0, Math.abs(delta) - .012) / .18);
+    const arousal = Math.min(1, Math.max(0, scores.arousal - baseline.arousal - .02)
+      / Math.max(.18, 1 - baseline.arousal - .02));
+    smoothedValence += .55 * (valence - smoothedValence);
+    smoothedArousal += .55 * (arousal - smoothedArousal);
+    return { state: 'ready', calibrationId, valence: smoothedValence, arousal: smoothedArousal };
+  }
+
+  return { reset, update };
 }

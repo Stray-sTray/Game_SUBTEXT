@@ -144,8 +144,12 @@ function recordSignal(session, signal, turn) {
     if (Number.isFinite(signal.valence)) sample.valence = Math.max(-1, Math.min(1, signal.valence));
     else if (signal.source === 'face') return;
   }
+  if (signal.source === 'face' && Number.isSafeInteger(signal.calibrationId) && signal.calibrationId > 0) {
+    sample.calibrationId = signal.calibrationId;
+  }
   session.timeline.push(sample);
   if (previous?.source === sample.source && previous.turn === turn - 1
+    && previous.calibrationId === sample.calibrationId
     && value - previous.value >= 0.23) {
     session.checkpoints.push({ turn, source: signal.source, change: value - previous.value,
       question: session.chat.at(-1).text });
@@ -196,7 +200,9 @@ export function answer(session, reply, signal, voiceSignal) {
   const sentiment = { turn, ...analyzeSentiment(reply) };
   session.sentiments.push(sentiment);
   const voice = voiceResponse(voiceSignal);
-  const face = sample?.source === 'face' ? { activation: sample.value, valence: sample.valence } : null;
+  const face = sample?.source === 'face' ? {
+    activation: sample.value, valence: sample.valence, calibrationId: sample.calibrationId,
+  } : null;
   const previous = session.reactions.at(-1);
   const reaction = assessReaction({ turn, sentiment, voice, face, previous });
   session.reactions.push(reaction);

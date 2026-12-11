@@ -81,9 +81,13 @@
             <h2>반응 기록</h2>
             <div class="preview">
               <video id="camera" autoplay playsinline muted hidden></video>
-              <p id="camera-status">시뮬레이션 신호</p>
+              <p id="camera-status" role="status">시뮬레이션 신호</p>
             </div>
-            <button class="secondary" type="button" id="camera-toggle">카메라 켜기</button>
+            <progress class="calibration-progress" id="calibration-progress" aria-label="얼굴 영점 보정 진행률" value="0" hidden></progress>
+            <div class="camera-actions">
+              <button class="secondary" type="button" id="camera-toggle">카메라 켜기</button>
+              <button class="secondary" type="button" id="calibration-reset" hidden>영점 다시 맞추기</button>
+            </div>
             <p class="muted small">카메라를 켜면 브라우저에서 표정을 분석합니다. 턴별 수치만 게임 서버에 기록합니다.</p>
             <canvas id="live-chart" role="img" aria-label="턴별 반응 그래프"></canvas>
             <p class="chart-legend small"><span>Arousal</span><span>Valence</span><span>점선은 시뮬레이션</span></p>

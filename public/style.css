@@ -151,6 +151,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .78rem/1.55 var(--mo
   transition: left .14s linear, top .14s linear;
 }
 .affect-source { margin: 7px 0 0; }
+.calibration-progress { display: block; width: 100%; height: 7px; margin: 0 0 10px; accent-color: var(--accent); }
+.camera-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.camera-actions + p { margin: 8px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   .affect-marker { transition: none; }
 }

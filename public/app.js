@@ -1,4 +1,4 @@
-import { createValenceCalibration, expressionScores, loadFaceLandmarker } from './expression.js';
+import { calibrationDuration, createFaceCalibration, expressionScores, loadFaceLandmarker } from './expression.js';
 import { createLiveAffect } from './live-affect.js';
 import { recordingType } from './prosody.js';
 import { setupSpeech } from './speech.js';
@@ -7,6 +7,10 @@ const byId = id => document.getElementById(id);
 const video = byId('camera');
 const cameraButton = byId('camera-toggle');
 const cameraStatus = byId('camera-status');
+const calibrationProgress = byId('calibration-progress');
+const calibrationButton = byId('calibration-reset');
+const faceCalibration = createFaceCalibration();
+calibrationProgress.max = calibrationDuration;
 const liveAffect = createLiveAffect({
   plot: byId('affect-plot'),
   marker: byId('affect-marker'),
@@ -41,8 +45,8 @@ let pendingCamera = false;
 let cameraGeneration = 0;
 let detector;
 let lastVideoTime = -1;
-const samples = { count: 0, valenceSum: 0, valencePeak: 0, arousalPeak: 0 };
-let calibrateValence = createValenceCalibration();
+let lastFrameAt = 0;
+const samples = { count: 0, valenceSum: 0, valencePeak: 0, arousalPeak: 0, calibrationId: null };
 let configuredInterviewer = 'local';
 
 async function request(path, data) {
@@ -148,6 +152,7 @@ function resetSamples() {
   samples.valenceSum = 0;
   samples.valencePeak = 0;
   samples.arousalPeak = 0;
+  samples.calibrationId = null;
 }
 
 function setInterviewer(mode) {
@@ -188,7 +193,8 @@ function drawChart(canvas) {
     const previous = timeline[index - 1];
     for (const [key, color] of [['value', '#e5af70'], ['valence', '#9ec7a9']]) {
       if (!Number.isFinite(sample[key])) continue;
-      const prior = previous?.source === sample.source && previous.turn + 1 === sample.turn && previous[key];
+      const prior = previous?.source === sample.source && previous.turn + 1 === sample.turn
+        && previous.calibrationId === sample.calibrationId && previous[key];
       if (Number.isFinite(prior)) {
         context.strokeStyle = color;
         context.setLineDash(sample.source === 'demo' ? [3, 3] : []);
@@ -206,29 +212,49 @@ function drawChart(canvas) {
   });
 }
 
+function showCameraStatus(text) {
+  if (cameraStatus.textContent !== text) cameraStatus.textContent = text;
+}
+
+function showCalibration(result) {
+  calibrationProgress.hidden = result.state !== 'calibrating';
+  if (result.state === 'ready') {
+    liveAffect.setFace({ activation: result.arousal, valence: result.valence });
+    showCameraStatus('영점 보정 완료 · 표정 추적 중');
+    return;
+  }
+  liveAffect.setFace(null);
+  if (result.state === 'searching') {
+    showCameraStatus('얼굴을 찾는 중');
+    return;
+  }
+  if (samples.calibrationId !== null) resetSamples();
+  const seconds = Math.ceil(result.remainingMs / 1000);
+  calibrationProgress.value = calibrationDuration - result.remainingMs;
+  showCameraStatus(seconds ? '영점 보정 중 · 평소 표정 유지 ' + seconds + '초'
+    : '영점 보정 중 · 표정 표본을 모으는 중');
+}
+
 function sampleCamera() {
-  if (video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  const now = performance.now();
+  if (video.readyState < 2 || video.currentTime === lastVideoTime) {
+    if (lastFrameAt && now - lastFrameAt >= 550) showCalibration(faceCalibration.update(null, null, now));
+    return;
+  }
   lastVideoTime = video.currentTime;
+  lastFrameAt = now;
   try {
-    const result = detector.detectForVideo(video, performance.now());
-    const sample = expressionScores(result.faceBlendshapes[0]?.categories);
-    if (!sample) {
-      liveAffect.setFace(null);
-      cameraStatus.textContent = '얼굴을 찾는 중';
-      return;
-    }
-    const valence = calibrateValence(sample.valence);
-    if (valence === null) {
-      cameraStatus.textContent = 'Valence 기준을 맞추는 중 · 평소 표정을 유지해 주세요';
-      return;
-    }
-    liveAffect.setFace({ activation: sample.arousal, valence });
-    cameraStatus.textContent = '표정 추적 중';
-    if (byId('submit').disabled) return;
+    const frame = detector.detectForVideo(video, now);
+    const result = faceCalibration.update(expressionScores(frame.faceBlendshapes[0]?.categories),
+      frame.faceLandmarks[0], now);
+    showCalibration(result);
+    if (result.state !== 'ready' || byId('submit').disabled) return;
+    if (samples.calibrationId !== result.calibrationId) resetSamples();
+    samples.calibrationId = result.calibrationId;
     samples.count++;
-    samples.valenceSum += valence;
-    if (Math.abs(valence) > Math.abs(samples.valencePeak)) samples.valencePeak = valence;
-    samples.arousalPeak = Math.max(samples.arousalPeak, sample.arousal);
+    samples.valenceSum += result.valence;
+    if (Math.abs(result.valence) > Math.abs(samples.valencePeak)) samples.valencePeak = result.valence;
+    samples.arousalPeak = Math.max(samples.arousalPeak, result.arousal);
   } catch {
     stopCamera('표정 추적을 중단했습니다 · 시뮬레이션 모드');
   }
@@ -245,9 +271,12 @@ function stopCamera(status = '시뮬레이션 신호') {
   detector?.close();
   detector = null;
   lastVideoTime = -1;
-  calibrateValence = createValenceCalibration();
+  lastFrameAt = 0;
+  faceCalibration.reset();
   resetSamples();
   liveAffect.setFace(null);
+  calibrationProgress.hidden = true;
+  calibrationButton.hidden = true;
   cameraStatus.textContent = status;
   cameraButton.textContent = '카메라 켜기';
   cameraButton.disabled = false;
@@ -289,13 +318,20 @@ cameraButton.addEventListener('click', async () => {
     detector = loaded;
     pendingCamera = false;
     cameraButton.textContent = '카메라 끄기';
-    cameraStatus.textContent = '표정을 확인하는 중';
+    showCameraStatus('얼굴을 찾는 중');
+    calibrationButton.hidden = false;
     sampleTimer = setInterval(sampleCamera, 160);
   } catch {
     if (generation === cameraGeneration) {
       stopCamera('카메라 또는 표정 모델을 사용할 수 없어 시뮬레이션 중입니다.');
     }
   }
+});
+
+calibrationButton.addEventListener('click', () => {
+  faceCalibration.reset();
+  resetSamples();
+  showCalibration({ state: 'searching' });
 });
 window.addEventListener('pagehide', () => {
   stopCamera();
@@ -309,6 +345,7 @@ function turnSignal() {
   if (!samples.count) return null;
   return {
     source: 'face',
+    calibrationId: samples.calibrationId,
     value: samples.arousalPeak,
     valence: .65 * samples.valenceSum / samples.count + .35 * samples.valencePeak,
   };
