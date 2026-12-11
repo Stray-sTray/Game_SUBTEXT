@@ -10,7 +10,10 @@ const speech = setupSpeech({
   mic: byId('voice-input'),
   play: byId('speak-question'),
   autoplay: byId('auto-speak'),
+  liveToggle: byId('live-voice'),
   status: byId('speech-status'),
+  preview: byId('speech-preview'),
+  submit: () => byId('answer-form').requestSubmit(),
 });
 const demoSignal = [.16, .24, .55, .43, .37, .66, .50, .27];
 const demoValence = [.08, .01, -.34, -.12, -.04, -.22, -.18, .06];
@@ -332,6 +335,7 @@ byId('answer-form').addEventListener('submit', async event => {
   submit.textContent = '진술 처리 중…';
   speech.setSubmitting(true);
   sayError(null);
+  let nextQuestion;
   try {
     const result = await request('/api/answer', {
       id: sessionId, turn: completed + 1, reply, signal: turnSignal(),
@@ -349,11 +353,12 @@ byId('answer-form').addEventListener('submit', async event => {
       if (result.turn < limit - 1) setInterviewer(result.interviewer);
       formatTurn();
       addMessage('interviewer', result.message);
-      speech.setQuestion(result.message);
+      nextQuestion = result.message;
       drawChart(byId('live-chart'));
       input.focus();
     }
   } catch (error) {
+    speech.stop('진술을 전송하지 못했습니다. 입력 내용을 확인한 뒤 다시 제출하세요.');
     sayError(error);
   } finally {
     input.readOnly = false;
@@ -361,6 +366,7 @@ byId('answer-form').addEventListener('submit', async event => {
     submit.textContent = '진술 제출 ↗';
     speech.setSubmitting(false);
   }
+  if (nextQuestion) speech.setQuestion(nextQuestion);
 });
 
 byId('reset').addEventListener('click', () => {

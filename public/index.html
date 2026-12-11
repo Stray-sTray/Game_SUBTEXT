@@ -40,6 +40,7 @@
           <h2>진술 기록</h2>
           <p id="interviewer-mode" class="small muted" role="status"></p>
           <div class="speech-controls">
+            <button id="live-voice" type="button" aria-pressed="false" aria-describedby="voice-note" disabled>실시간 대화 켜기</button>
             <button id="speak-question" class="secondary" type="button" disabled>질문 듣기</button>
             <label class="speech-option"><input id="auto-speak" type="checkbox"> 질문 자동 재생</label>
           </div>
@@ -53,6 +54,7 @@
             </div>
             <p class="small muted voice-note" id="voice-note">음성 입력은 브라우저의 음성 인식 서비스를 사용합니다.</p>
             <p class="small muted voice-note" id="speech-status" role="status"></p>
+            <p class="speech-preview" id="speech-preview" aria-label="인식 중인 음성"></p>
           </form>
         </div>
         <aside class="sidebar">

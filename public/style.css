@@ -86,7 +86,8 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 66px; bord
 .speech-option { display: flex; align-items: center; gap: 4px; margin: 0; }
 .speech-option input { accent-color: var(--accent); }
 .voice-note, #latest-sentiment { margin: 7px 0 0; }
-#speech-status:empty, #latest-sentiment:empty { display: none; }
+#speech-status:empty, #latest-sentiment:empty, .speech-preview:empty { display: none; }
+.speech-preview { margin: 7px 0 0; overflow-wrap: anywhere; color: var(--green); font-size: .86rem; }
 .preview { min-height: 86px; position: relative; display: grid; align-items: end; background: #131a15; margin-bottom: 12px; }
 .preview video { width: 100%; max-height: 180px; object-fit: contain; transform: scaleX(-1); }
 .preview p { margin: 0; padding: 7px 10px; color: var(--green); background: #101612; font: .77rem var(--mono); }
