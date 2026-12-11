@@ -1,4 +1,5 @@
-import { expressionScores, loadFaceLandmarker } from './expression.js';
+import { createValenceCalibration, expressionScores, loadFaceLandmarker } from './expression.js';
+import { recordingType } from './prosody.js';
 import { setupSpeech } from './speech.js';
 
 const byId = id => document.getElementById(id);
@@ -14,6 +15,8 @@ const speech = setupSpeech({
   status: byId('speech-status'),
   preview: byId('speech-preview'),
   submit: () => byId('answer-form').requestSubmit(),
+  cloudOption: byId('cloud-stt'),
+  transcribe: transcribeVoice,
 });
 const demoSignal = [.16, .24, .55, .43, .37, .66, .50, .27];
 const demoValence = [.08, .01, -.34, -.12, -.04, -.22, -.18, .06];
@@ -28,7 +31,8 @@ let pendingCamera = false;
 let cameraGeneration = 0;
 let detector;
 let lastVideoTime = -1;
-const samples = { count: 0, valenceSum: 0, arousalPeak: 0 };
+const samples = { count: 0, valenceSum: 0, valencePeak: 0, arousalPeak: 0 };
+let calibrateValence = createValenceCalibration();
 let configuredInterviewer = 'local';
 
 async function request(path, data) {
@@ -40,6 +44,14 @@ async function request(path, data) {
   const body = await response.json();
   if (!response.ok) throw new Error(body.error);
   return body;
+}
+
+async function transcribeVoice(audio, signal) {
+  const response = await fetch('/api/transcribe', { method: 'POST', signal, body: audio,
+    headers: { 'Content-Type': audio.type, 'X-Subtext-Session': sessionId },
+  });
+  if (!response.ok) throw new Error('Gemini 음성 인식에 실패했습니다.');
+  return (await response.json()).transcript;
 }
 
 function sayError(error) {
@@ -105,9 +117,15 @@ function describeSentiment({ label, cues }) {
 }
 
 function describeVoice(voice) {
-  return '음성 활성 ' + voice.activation.toFixed(2)
+  return '음성 Arousal ' + voice.activation.toFixed(2)
     + ' · 세기 변화 ' + voice.energyVariation.toFixed(1) + ' dB'
     + ' · 높낮이 변화 ' + voice.pitchVariation.toFixed(1) + ' 반음';
+}
+
+function describeEmotion(emotion) {
+  return emotion.label + ' · Arousal ' + emotion.arousal.toFixed(2)
+    + ' · Valence ' + emotion.valence.toFixed(2)
+    + (emotion.valenceSource === 'text' ? ' (텍스트 기준)' : ' (표정 기준)');
 }
 
 function describeDelivery(mode) {
@@ -118,6 +136,7 @@ function describeDelivery(mode) {
 function resetSamples() {
   samples.count = 0;
   samples.valenceSum = 0;
+  samples.valencePeak = 0;
   samples.arousalPeak = 0;
 }
 
@@ -187,11 +206,17 @@ function sampleCamera() {
       cameraStatus.textContent = '얼굴을 찾는 중';
       return;
     }
+    const valence = calibrateValence(sample.valence);
+    if (valence === null) {
+      cameraStatus.textContent = 'Valence 기준을 맞추는 중 · 평소 표정을 유지해 주세요';
+      return;
+    }
     samples.count++;
-    samples.valenceSum += sample.valence;
+    samples.valenceSum += valence;
+    if (Math.abs(valence) > Math.abs(samples.valencePeak)) samples.valencePeak = valence;
     samples.arousalPeak = Math.max(samples.arousalPeak, sample.arousal);
-    cameraStatus.textContent = '쾌·불쾌 ' + sample.valence.toFixed(2)
-      + '  ·  활성 ' + sample.arousal.toFixed(2);
+    cameraStatus.textContent = 'Valence ' + valence.toFixed(2)
+      + '  ·  Arousal ' + sample.arousal.toFixed(2);
   } catch {
     stopCamera('표정 추적을 중단했습니다 · 시뮬레이션 모드');
   }
@@ -208,6 +233,7 @@ function stopCamera(status = '시뮬레이션 신호') {
   detector?.close();
   detector = null;
   lastVideoTime = -1;
+  calibrateValence = createValenceCalibration();
   resetSamples();
   cameraStatus.textContent = status;
   cameraButton.textContent = '카메라 켜기';
@@ -271,7 +297,7 @@ function turnSignal() {
   return {
     source: 'face',
     value: samples.arousalPeak,
-    valence: samples.valenceSum / samples.count,
+    valence: .65 * samples.valenceSum / samples.count + .35 * samples.valencePeak,
   };
 }
 
@@ -290,8 +316,8 @@ function finish(report) {
     const turn = index + 1;
     const item = samplesByTurn.get(turn);
     if (!item) return turn + '턴 · 측정값 없음';
-    const valence = item.valence === undefined ? '' : ' · 쾌·불쾌 ' + item.valence.toFixed(2);
-    return turn + '턴 · ' + sourceLabel(item.source) + ' · 활성 ' + item.value.toFixed(2) + valence;
+    const valence = item.valence === undefined ? '' : ' · Valence ' + item.valence.toFixed(2);
+    return turn + '턴 · ' + sourceLabel(item.source) + ' · Arousal ' + item.value.toFixed(2) + valence;
   }));
   fillList('checkpoints', report.notebook.checkpoints.length
     ? report.notebook.checkpoints.map(item => item.turn + '턴 · ' + sourceLabel(item.source)
@@ -301,6 +327,7 @@ function finish(report) {
     const reaction = report.notebook.reactions[index];
     const details = [item.turn + '턴', describeSentiment(item)];
     if (reaction.voice) details.push(describeVoice(reaction.voice));
+    if (reaction.emotion) details.push(describeEmotion(reaction.emotion));
     if (index < limit - 1) details.push(describeDelivery(reaction.mode));
     return details.join(' · ');
   }));
@@ -323,6 +350,7 @@ byId('start').addEventListener('click', async () => {
     speech.clearVoiceSignal();
     byId('latest-sentiment').textContent = '';
     byId('voice-reaction').textContent = '';
+    byId('emotion-reaction').textContent = '';
     formatTurn();
     showNotes({ statements: 0, presented: 0, checkpoints: 0 });
     setInterviewer(configuredInterviewer);
@@ -368,6 +396,7 @@ byId('answer-form').addEventListener('submit', async event => {
     showNotes(result.notebook);
     byId('latest-sentiment').textContent = '최근 진술 · ' + describeSentiment(result.sentiment);
     byId('voice-reaction').textContent = result.reaction.voice ? describeVoice(result.reaction.voice) : '';
+    byId('emotion-reaction').textContent = result.reaction.emotion ? describeEmotion(result.reaction.emotion) : '';
     if (result.report) {
       finish(result.report);
     } else {
@@ -401,10 +430,14 @@ for (const id of ['live-chart', 'report-chart']) {
   new ResizeObserver(() => drawChart(canvas)).observe(canvas);
 }
 
-request('/api/case').then(({ brief, turnLimit, interviewer }) => {
+request('/api/case').then(({ brief, turnLimit, interviewer, audioTranscription }) => {
   limit = turnLimit;
   configuredInterviewer = interviewer;
   byId('gemini-notice').hidden = interviewer !== 'gemini';
+  const cloudInput = Boolean(audioTranscription && recordingType(window));
+  byId('cloud-stt-option').hidden = !cloudInput;
+  byId('cloud-stt').checked = cloudInput;
+  speech.refresh();
   byId('case-id').textContent = brief.id;
   const titleWords = brief.title.split(' ');
   byId('case-title').replaceChildren(titleWords[0], document.createElement('br'), ' ' + titleWords.slice(1).join(' '));

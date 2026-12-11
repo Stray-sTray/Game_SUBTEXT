@@ -60,20 +60,48 @@ export function summarizeVoice(frames) {
   };
 }
 
-export function captureVoice(browser) {
+export function recordingType(browser) {
+  return ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus']
+    .find(type => browser.MediaRecorder?.isTypeSupported?.(type));
+}
+
+export function captureVoice(browser, { record = false, onLimit, onSilence } = {}) {
   const AudioContext = browser.AudioContext ?? browser.webkitAudioContext;
   if (!AudioContext || !browser.navigator?.mediaDevices?.getUserMedia) return null;
   const frames = [];
   let context;
   let stream;
   let timer;
+  let recordingTimer;
+  let recorder;
   let stopped = false;
+  let resolveAudio;
+  const mimeType = record ? recordingType(browser) : null;
+  const recording = mimeType ? new Promise(resolve => { resolveAudio = resolve; }) : null;
 
   function finish() {
     if (stopped) return null;
     stopped = true;
     clearInterval(timer);
-    stream?.getTracks().forEach(track => track.stop());
+    clearTimeout(recordingTimer);
+    function releaseTracks() {
+      stream?.getTracks().forEach(track => track.stop());
+    }
+    if (recorder?.state === 'recording') {
+      const drain = setTimeout(() => { resolveAudio(null); }, 1200);
+      recording.finally(() => {
+        clearTimeout(drain);
+        releaseTracks();
+      });
+      try {
+        recorder.stop();
+      } catch {
+        resolveAudio(null);
+      }
+    } else {
+      resolveAudio?.(null);
+      releaseTracks();
+    }
     if (context && context.state !== 'closed') context.close().catch(() => {});
     return summarizeVoice(frames);
   }
@@ -86,30 +114,58 @@ export function captureVoice(browser) {
       });
       if (stopped) {
         captured.getTracks().forEach(track => track.stop());
-        return;
+        return false;
       }
       stream = captured;
+      if (mimeType) {
+        try {
+          recorder = new browser.MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
+          const chunks = [];
+          recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+          recorder.onerror = () => resolveAudio(null);
+          recorder.onstop = () => resolveAudio(frames.length >= 6 && chunks.length
+            ? new Blob(chunks, { type: mimeType.split(';')[0] }) : null);
+          recorder.start();
+          recordingTimer = setTimeout(onLimit, 60000);
+        } catch {
+          resolveAudio(null);
+        }
+      }
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
       analyser.fftSize = 2048;
       source.connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
+      const startedAt = Date.now();
+      let lastVoice = 0;
+      let voicedFrames = 0;
       timer = setInterval(() => {
         if (context.state !== 'running' || frames.length >= 1500) return;
         analyser.getFloatTimeDomainData(samples);
         const frame = voiceFrame(samples, context.sampleRate);
         if (frame) frames.push(frame);
+        if (recorder?.state !== 'recording' || !onSilence) return;
+        const now = Date.now();
+        if (frame && Number.isFinite(frame.pitch) && frame.db > -51) {
+          lastVoice = now;
+          voicedFrames++;
+        } else if ((voicedFrames >= 6 && now - lastVoice >= 1050)
+          || (voicedFrames < 6 && now - startedAt >= 8500)) {
+          onSilence();
+        }
       }, interval);
+      return recorder?.state === 'recording';
     } catch {
       finish();
+      return false;
     }
   };
 
   try {
     context = new AudioContext();
     context.resume().catch(finish);
-    void open();
-    return { finish };
+    const ready = open();
+    return { finish, recording, ready };
   } catch {
     finish();
     return null;

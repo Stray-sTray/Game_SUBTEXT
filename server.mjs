@@ -2,11 +2,14 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { interviewTurn, playerBrief, startSession, turnLimit } from './case.mjs';
-import { createInterviewer } from './interviewer.mjs';
+import { createInterviewer, createTranscriber } from './interviewer.mjs';
 
 const port = Number(process.env.PORT ?? 4173);
 const host = process.env.HOST ?? '127.0.0.1';
-const ask = createInterviewer({ key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL });
+const geminiOptions = { key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL };
+const ask = createInterviewer(geminiOptions);
+const transcribe = createTranscriber(geminiOptions);
+const audioTypes = new Set(['audio/webm', 'audio/ogg', 'audio/wav']);
 const sessions = new Map();
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -22,15 +25,15 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function readJSON(req) {
+async function readBody(req, limit) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size <= 8192) chunks.push(chunk);
+    if (size <= limit) chunks.push(chunk);
   }
-  if (size > 8192) throw new Error('요청이 너무 깁니다.');
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (size > limit) throw new Error('요청이 너무 깁니다.');
+  return Buffer.concat(chunks);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -43,7 +46,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(bytes);
     }
     if (req.method === 'GET' && path === '/api/case') {
-      return send(res, 200, { brief: playerBrief, turnLimit, interviewer: ask ? 'gemini' : 'local' });
+      return send(res, 200, { brief: playerBrief, turnLimit, interviewer: ask ? 'gemini' : 'local',
+        audioTranscription: Boolean(transcribe) });
     }
     if (req.method === 'POST' && path === '/api/session') {
       const id = randomUUID();
@@ -53,10 +57,44 @@ const server = http.createServer(async (req, res) => {
       if (sessions.size > 300) sessions.delete(sessions.keys().next().value);
       return send(res, 201, { id, opening: session.chat[0].text });
     }
+    if (req.method === 'POST' && path === '/api/transcribe') {
+      if (!transcribe) return send(res, 503, { error: 'Gemini 음성 인식을 사용할 수 없습니다.' });
+      const session = sessions.get(req.headers['x-subtext-session']);
+      if (!session || Date.now() - session.started > 3_600_000
+        || (session.statementsTurn ?? 0) >= turnLimit) {
+        return send(res, 404, { error: '진행 중인 세션이 없습니다.' });
+      }
+      const mimeType = req.headers['content-type']?.split(';')[0].trim().toLowerCase();
+      if (!audioTypes.has(mimeType)) return send(res, 415, { error: '지원하지 않는 음성 형식입니다.' });
+      const turn = session.statementsTurn ?? 0;
+      const transcription = session.transcription?.turn === turn
+        ? session.transcription : { turn, tries: 0, pending: false };
+      session.transcription = transcription;
+      if (transcription.pending || transcription.tries >= 3) {
+        return send(res, 429, { error: '이번 턴의 음성 인식 요청 한도를 초과했습니다.' });
+      }
+      transcription.pending = true;
+      try {
+        let audio;
+        try {
+          audio = await readBody(req, 1024 * 1024);
+        } catch {
+          return send(res, 413, { error: '음성 데이터가 너무 큽니다.' });
+        }
+        if (audio.length < 64) return send(res, 400, { error: '음성 데이터가 너무 짧습니다.' });
+        transcription.tries++;
+        const transcript = await transcribe(audio, mimeType);
+        return send(res, 200, { transcript });
+      } catch {
+        return send(res, 502, { error: 'Gemini 음성 인식에 실패했습니다.' });
+      } finally {
+        transcription.pending = false;
+      }
+    }
     if (req.method === 'POST' && path === '/api/answer') {
       let payload;
       try {
-        payload = await readJSON(req);
+        payload = JSON.parse((await readBody(req, 8192)).toString('utf8'));
       } catch {
         return send(res, 400, { error: '답변을 읽을 수 없습니다.' });
       }

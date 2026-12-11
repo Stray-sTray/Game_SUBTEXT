@@ -21,5 +21,25 @@ export function expressionScores(categories) {
   const frown = bilateral('mouthFrown');
   const arousal = Math.max(score('jawOpen'), score('browInnerUp'), bilateral('browDown'),
     bilateral('eyeWide'), bilateral('mouthPress'), smile);
-  return { valence: smile - frown, arousal };
+  const positive = .86 * smile + .14 * Math.min(smile, bilateral('cheekSquint'));
+  const negative = .62 * frown + .24 * bilateral('browDown') + .14 * bilateral('noseSneer');
+  return { valence: positive - negative, arousal };
+}
+
+export function createValenceCalibration() {
+  const reference = [];
+  let baseline;
+  let smoothed = 0;
+  return function calibrate(raw) {
+    if (baseline === undefined) {
+      reference.push(raw);
+      if (reference.length < 10) return null;
+      reference.sort((a, b) => a - b);
+      baseline = (reference[4] + reference[5]) / 2;
+    }
+    const delta = raw - baseline;
+    const sensitivity = Math.sign(delta) * Math.min(1, Math.max(0, Math.abs(delta) - .012) / .18);
+    smoothed += .55 * (sensitivity - smoothed);
+    return smoothed;
+  };
 }
