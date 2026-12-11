@@ -13,6 +13,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/expression.js', ['expression.js', 'text/javascript; charset=utf-8']],
   ['/speech.js', ['speech.js', 'text/javascript; charset=utf-8']],
+  ['/prosody.js', ['prosody.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
@@ -79,7 +80,7 @@ const server = http.createServer(async (req, res) => {
       if (turn >= turnLimit || payload.turn !== turn + 1) {
         return send(res, 409, { error: '현재 답변 순서와 일치하지 않습니다.' });
       }
-      const result = interviewTurn(session, reply, payload.signal, ask);
+      const result = interviewTurn(session, reply, payload.signal, ask, payload.voiceSignal);
       session.pending = { turn: payload.turn, reply, result };
       try {
         session.lastResult = await result;

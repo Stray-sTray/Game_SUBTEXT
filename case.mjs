@@ -1,4 +1,5 @@
 import { analyzeSentiment } from './sentiment.mjs';
+import { assessReaction, voiceResponse } from './reaction.mjs';
 
 export const turnLimit = 8;
 
@@ -56,6 +57,7 @@ export function startSession() {
     chat: [{ speaker: 'interviewer', text: topics.warehouse.question }],
     statements: [],
     sentiments: [],
+    reactions: [],
     presented: [],
     checkpoints: [],
     timeline: [],
@@ -148,7 +150,15 @@ function recordSignal(session, signal, turn) {
     session.checkpoints.push({ turn, source: signal.source, change: value - previous.value,
       question: session.chat.at(-1).text });
   }
+  return sample;
 }
+
+const reactionOpeners = {
+  grounding: '잠깐 숨을 고르셔도 됩니다. 한 가지씩 확인하겠습니다. ',
+  gentle: '천천히 말씀하셔도 됩니다. ',
+  clarify: '그 지점에서 잠깐 멈추고 하나만 확인하겠습니다. ',
+  receptive: '말씀해 주신 내용에서 하나만 더 확인하겠습니다. ',
+};
 
 function composeReport(session) {
   const disclosed = session.statements.filter(item => item.stance === '인정');
@@ -174,17 +184,26 @@ function composeReport(session) {
     ],
     notebook: {
       facts, statements: session.statements, hypotheses, checkpoints: session.checkpoints,
-      sentiments: session.sentiments,
+      sentiments: session.sentiments, reactions: session.reactions,
     },
     contradictions: session.contradictions,
   };
 }
 
-export function answer(session, reply, signal) {
+export function answer(session, reply, signal, voiceSignal) {
   const turn = session.statementsTurn = (session.statementsTurn ?? 0) + 1;
-  recordSignal(session, signal, turn);
+  const sample = recordSignal(session, signal, turn);
   const sentiment = { turn, ...analyzeSentiment(reply) };
   session.sentiments.push(sentiment);
+  const voice = voiceResponse(voiceSignal);
+  const face = sample?.source === 'face' ? { activation: sample.value, valence: sample.valence } : null;
+  const previous = session.reactions.at(-1);
+  const reaction = assessReaction({ turn, sentiment, voice, face, previous });
+  session.reactions.push(reaction);
+  if (voice && previous?.voice && voice.activation - previous.voice.activation >= .22) {
+    session.checkpoints.push({ turn, source: 'voice', change: voice.activation - previous.voice.activation,
+      question: session.chat.at(-1).text });
+  }
   const claims = updateNotes(session, reply, turn);
   session.chat.push({ speaker: 'player', text: reply });
   const message = turn === turnLimit ? null : chooseQuestion(session, claims, turn);
@@ -194,6 +213,7 @@ export function answer(session, reply, signal) {
     message,
     timeline: session.timeline,
     sentiment,
+    reaction,
     notebook: {
       statements: session.statements.length,
       presented: session.presented.length,
@@ -203,19 +223,26 @@ export function answer(session, reply, signal) {
   };
 }
 
-export async function interviewTurn(session, reply, signal, ask) {
-  const result = answer(session, reply, signal);
+export async function interviewTurn(session, reply, signal, ask, voiceSignal) {
+  const result = answer(session, reply, signal, voiceSignal);
   result.interviewer = ask && !result.message ? 'finished' : 'local';
-  if (!ask || !result.message || result.turn === turnLimit - 1) return result;
+  if (!result.message) return result;
 
   const exhibit = session.evidence.find(([id]) => result.message.startsWith('[' + id + ']'));
   const prefix = exhibit ? '[' + exhibit[0] + '] ' + exhibit[1] + ' ' : '';
+  const question = result.message.slice(prefix.length);
+  const opener = reactionOpeners[result.reaction.mode] ?? '';
+  result.message = prefix + opener + question;
+  session.chat.at(-1).text = result.message;
+  if (!ask || result.turn === turnLimit - 1) return result;
   try {
     const generated = await ask({
       transcript: session.chat.slice(0, -1),
       evidence: session.evidence.filter(([id]) => session.presented.includes(id))
         .map(([id, text]) => ({ id, text })),
-      question: result.message.slice(prefix.length),
+      question,
+      reaction: result.reaction,
+      recentReactions: session.reactions.slice(-3, -1),
     });
     result.message = prefix + generated;
     session.chat.at(-1).text = result.message;

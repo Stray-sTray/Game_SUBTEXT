@@ -95,12 +95,24 @@ function formatTurn() {
 
 function sourceLabel(source) {
   if (source === 'face') return '웹캠 표정';
+  if (source === 'voice') return '음성';
   return source === 'camera' ? '카메라 움직임' : '시뮬레이션';
 }
 
 function describeSentiment({ label, cues }) {
   const name = { positive: '긍정', negative: '부정', mixed: '혼합', neutral: '중립' }[label];
   return name + (cues.length ? ' · ' + cues.join(', ') : '');
+}
+
+function describeVoice(voice) {
+  return '음성 활성 ' + voice.activation.toFixed(2)
+    + ' · 세기 변화 ' + voice.energyVariation.toFixed(1) + ' dB'
+    + ' · 높낮이 변화 ' + voice.pitchVariation.toFixed(1) + ' 반음';
+}
+
+function describeDelivery(mode) {
+  return { grounding: '숨 고르기', gentle: '부드러운 확인', clarify: '한 지점 재확인',
+    receptive: '진술을 받아 이어 묻기', standard: '기본 질문' }[mode];
 }
 
 function resetSamples() {
@@ -285,8 +297,13 @@ function finish(report) {
     ? report.notebook.checkpoints.map(item => item.turn + '턴 · ' + sourceLabel(item.source)
       + ' +' + item.change.toFixed(2) + ' · ' + item.question)
     : ['급상승 체크포인트가 없습니다.']);
-  fillList('sentiment-results', report.notebook.sentiments
-    .map(item => item.turn + '턴 · ' + describeSentiment(item)));
+  fillList('sentiment-results', report.notebook.sentiments.map((item, index) => {
+    const reaction = report.notebook.reactions[index];
+    const details = [item.turn + '턴', describeSentiment(item)];
+    if (reaction.voice) details.push(describeVoice(reaction.voice));
+    if (index < limit - 1) details.push(describeDelivery(reaction.mode));
+    return details.join(' · ');
+  }));
   byId('report-json').textContent = JSON.stringify(report.notebook, null, 2);
   show('result', '심문 종료');
   drawChart(byId('report-chart'));
@@ -303,7 +320,9 @@ byId('start').addEventListener('click', async () => {
     timeline = [];
     byId('messages').replaceChildren();
     byId('reply').value = '';
+    speech.clearVoiceSignal();
     byId('latest-sentiment').textContent = '';
+    byId('voice-reaction').textContent = '';
     formatTurn();
     showNotes({ statements: 0, presented: 0, checkpoints: 0 });
     setInterviewer(configuredInterviewer);
@@ -338,22 +357,24 @@ byId('answer-form').addEventListener('submit', async event => {
   let nextQuestion;
   try {
     const result = await request('/api/answer', {
-      id: sessionId, turn: completed + 1, reply, signal: turnSignal(),
+      id: sessionId, turn: completed + 1, reply, signal: turnSignal(), voiceSignal: speech.voiceSignal(reply),
     });
     resetSamples();
     completed = result.turn;
     timeline = result.timeline;
     addMessage('player', reply);
     input.value = '';
+    speech.clearVoiceSignal();
     showNotes(result.notebook);
     byId('latest-sentiment').textContent = '최근 진술 · ' + describeSentiment(result.sentiment);
+    byId('voice-reaction').textContent = result.reaction.voice ? describeVoice(result.reaction.voice) : '';
     if (result.report) {
       finish(result.report);
     } else {
       if (result.turn < limit - 1) setInterviewer(result.interviewer);
       formatTurn();
       addMessage('interviewer', result.message);
-      nextQuestion = result.message;
+      nextQuestion = { text: result.message, mode: result.reaction.mode };
       drawChart(byId('live-chart'));
       input.focus();
     }
@@ -366,7 +387,7 @@ byId('answer-form').addEventListener('submit', async event => {
     submit.textContent = '진술 제출 ↗';
     speech.setSubmitting(false);
   }
-  if (nextQuestion) speech.setQuestion(nextQuestion);
+  if (nextQuestion) speech.setQuestion(nextQuestion.text, nextQuestion.mode);
 });
 
 byId('reset').addEventListener('click', () => {

@@ -1,3 +1,5 @@
+import { captureVoice } from './prosody.js';
+
 const recognitionErrors = {
   'not-allowed': '마이크 권한이 필요합니다.',
   'service-not-allowed': '브라우저에서 음성 인식 서비스를 사용할 수 없습니다.',
@@ -15,6 +17,8 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
   let speaking;
   let nextListen;
   let question = '';
+  let delivery = 'standard';
+  let voiceDraft;
   let live = false;
   let submitting = false;
   let silenceRetries = 0;
@@ -36,6 +40,7 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
     clearTimeout(nextListen);
     const active = recognition;
     recognition = null;
+    active?.capture?.finish();
     active?.engine.abort();
     preview.textContent = '';
   }
@@ -65,7 +70,7 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
     stopSpeaking();
     const utterance = new Utterance(question.replace(/^\[E-\d+\]\s*/, ''));
     utterance.lang = 'ko-KR';
-    utterance.rate = .95;
+    utterance.rate = { grounding: .82, gentle: .88, clarify: .91, standard: .95 }[delivery] ?? .95;
     const voices = synthesis.getVoices().filter(voice => /^ko(?:[-_]|$)/i.test(voice.lang));
     const voice = voices.find(item => item.localService) ?? voices[0];
     if (voice) utterance.voice = voice;
@@ -95,6 +100,7 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
   function completeRecognition(active) {
     if (recognition !== active) return;
     recognition = null;
+    const signal = active.capture?.finish();
     preview.textContent = '';
     updateControls();
 
@@ -116,6 +122,7 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
     const existing = input.value.trimEnd();
     const reply = existing ? existing + ' ' + active.transcript : active.transcript;
     input.value = reply.slice(0, input.maxLength);
+    voiceDraft = !existing && signal ? { reply: input.value.trim(), signal } : null;
     silenceRetries = 0;
     if (live && reply.length <= input.maxLength) {
       submit();
@@ -165,6 +172,7 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
       };
       engine.onend = () => completeRecognition(active);
       engine.start();
+      active.capture = captureVoice(browser);
       status.textContent = '듣는 중…';
       updateControls();
     } catch {
@@ -216,19 +224,27 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
   });
 
   input.addEventListener('input', () => {
+    voiceDraft = null;
     if (live) stop('텍스트를 편집하는 동안 실시간 대화를 일시 중지했습니다.');
   });
 
   updateControls();
 
   return {
-    setQuestion(text) {
+    setQuestion(text, mode = 'standard') {
       stopSpeaking();
       status.textContent = Recognition ? '' : '이 브라우저는 음성 입력을 지원하지 않습니다.';
       question = text;
+      delivery = mode;
       silenceRetries = 0;
       updateControls();
       if (live || autoplay.checked) speakQuestion();
+    },
+    voiceSignal(reply) {
+      return voiceDraft && voiceDraft.reply === reply ? voiceDraft.signal : null;
+    },
+    clearVoiceSignal() {
+      voiceDraft = null;
     },
     setSubmitting(value) {
       submitting = value;

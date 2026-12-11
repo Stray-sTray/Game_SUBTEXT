@@ -26,7 +26,7 @@
         <p class="intro" id="intro"></p>
         <ul id="memory"></ul>
         <p id="objective"></p>
-        <p id="gemini-notice" class="small muted" hidden>Gemini 모드에서는 진술 텍스트가 Google API로 전송됩니다.</p>
+        <p id="gemini-notice" class="small muted" hidden>Gemini 모드에서는 진술 텍스트와 턴별 반응 요약이 Google API로 전송됩니다.</p>
         <button id="start" type="button" disabled>심문 시작 <span aria-hidden="true">→</span></button>
       </div>
     </section>
@@ -52,7 +52,7 @@
               <button id="voice-input" type="button" class="secondary" aria-describedby="voice-note">마이크로 답하기</button>
               <button id="submit" type="submit">진술 제출 <span aria-hidden="true">↗</span></button>
             </div>
-            <p class="small muted voice-note" id="voice-note">음성 입력은 브라우저의 음성 인식 서비스를 사용합니다.</p>
+            <p class="small muted voice-note" id="voice-note">음성 입력은 브라우저의 음성 인식 서비스를 사용합니다. 말의 세기와 높낮이는 브라우저에서 분석합니다.</p>
             <p class="small muted voice-note" id="speech-status" role="status"></p>
             <p class="speech-preview" id="speech-preview" aria-label="인식 중인 음성"></p>
           </form>
@@ -73,6 +73,7 @@
             <h2>심문 노트</h2>
             <dl class="stats" id="notes"></dl>
             <p class="small muted" id="latest-sentiment" role="status"></p>
+            <p class="small muted voice-note" id="voice-reaction"></p>
           </section>
           <details class="panel"><summary>윤재현의 기억 확인</summary><ul id="room-memory"></ul></details>
         </aside>
@@ -100,8 +101,8 @@
           <ul id="signal-values" class="small muted"></ul>
           <h2>주요 체크포인트</h2>
           <ul id="checkpoints"></ul>
-          <h2>진술의 감성 표현</h2>
-          <p class="small muted">제출한 텍스트에서 감성 어휘를 찾아 분류합니다.</p>
+          <h2>진술과 음성 반응</h2>
+          <p class="small muted">감성 어휘, 측정된 목소리 변화, 심문관의 다음 질문 방식을 턴별로 보여 줍니다.</p>
           <ul id="sentiment-results"></ul>
         </section>
         <details class="panel report-data"><summary>심문 노트 원본 (JSON)</summary><pre id="report-json"></pre></details>
