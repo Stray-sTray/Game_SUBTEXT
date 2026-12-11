@@ -26,6 +26,7 @@
         <p class="intro" id="intro"></p>
         <ul id="memory"></ul>
         <p id="objective"></p>
+        <p id="gemini-notice" class="small muted" hidden>Gemini 모드에서는 진술 텍스트가 Google API로 전송됩니다.</p>
         <button id="start" type="button" disabled>심문 시작 <span aria-hidden="true">→</span></button>
       </div>
     </section>
@@ -37,11 +38,21 @@
       <div class="workspace">
         <div class="panel transcript">
           <h2>진술 기록</h2>
+          <p id="interviewer-mode" class="small muted" role="status"></p>
+          <div class="speech-controls">
+            <button id="speak-question" class="secondary" type="button" disabled>질문 듣기</button>
+            <label class="speech-option"><input id="auto-speak" type="checkbox"> 질문 자동 재생</label>
+          </div>
           <ol id="messages" class="messages" role="log" aria-live="polite" aria-label="심문 대화" tabindex="0"></ol>
           <form id="answer-form">
             <label for="reply">윤재현의 답변</label>
             <textarea id="reply" rows="3" maxlength="600" placeholder="일어난 일을 당신의 말로 설명하세요." required></textarea>
-            <div class="form-actions"><button id="submit" type="submit">진술 제출 <span aria-hidden="true">↗</span></button></div>
+            <div class="form-actions">
+              <button id="voice-input" type="button" class="secondary" aria-describedby="voice-note">마이크로 답하기</button>
+              <button id="submit" type="submit">진술 제출 <span aria-hidden="true">↗</span></button>
+            </div>
+            <p class="small muted voice-note" id="voice-note">음성 입력은 브라우저의 음성 인식 서비스를 사용합니다.</p>
+            <p class="small muted voice-note" id="speech-status" role="status"></p>
           </form>
         </div>
         <aside class="sidebar">
@@ -49,15 +60,17 @@
             <h2>반응 기록</h2>
             <div class="preview">
               <video id="camera" autoplay playsinline muted hidden></video>
-              <p id="camera-status" role="status">시뮬레이션 신호</p>
+              <p id="camera-status">시뮬레이션 신호</p>
             </div>
             <button class="secondary" type="button" id="camera-toggle">카메라 켜기</button>
-            <p class="muted small">카메라는 선택 사항입니다. 영상은 브라우저에서 처리되고 움직임 수치만 서버에 전달됩니다.</p>
+            <p class="muted small">카메라를 켜면 브라우저에서 표정을 분석합니다. 턴별 수치만 게임 서버에 기록합니다.</p>
             <canvas id="live-chart" role="img" aria-label="턴별 반응 그래프"></canvas>
+            <p class="chart-legend small"><span>활성</span><span>쾌·불쾌</span><span>점선은 시뮬레이션</span></p>
           </section>
           <section class="panel">
             <h2>심문 노트</h2>
             <dl class="stats" id="notes"></dl>
+            <p class="small muted" id="latest-sentiment" role="status"></p>
           </section>
           <details class="panel"><summary>윤재현의 기억 확인</summary><ul id="room-memory"></ul></details>
         </aside>
@@ -79,11 +92,15 @@
         </section>
         <section class="panel">
           <h2>턴별 반응</h2>
-          <p class="small muted">카메라 모드는 화면 움직임을, 시뮬레이션 모드는 연출용 수치를 기록합니다.</p>
+          <p class="small muted">표정 지표는 플레이 연출과 체크포인트에 사용됩니다. 심문관의 판단은 증거와 진술에 근거합니다.</p>
           <canvas id="report-chart" role="img" aria-label="턴별 반응 그래프"></canvas>
+          <p class="chart-legend small"><span>활성</span><span>쾌·불쾌</span><span>점선은 시뮬레이션</span></p>
           <ul id="signal-values" class="small muted"></ul>
           <h2>주요 체크포인트</h2>
           <ul id="checkpoints"></ul>
+          <h2>진술의 감성 표현</h2>
+          <p class="small muted">제출한 텍스트에서 감성 어휘를 찾아 분류합니다.</p>
+          <ul id="sentiment-results"></ul>
         </section>
         <details class="panel report-data"><summary>심문 노트 원본 (JSON)</summary><pre id="report-json"></pre></details>
       </div>

@@ -1,3 +1,5 @@
+import { analyzeSentiment } from './sentiment.mjs';
+
 export const turnLimit = 8;
 
 export const playerBrief = {
@@ -53,6 +55,7 @@ export function startSession() {
     evidence: deck.slice(0, 3),
     chat: [{ speaker: 'interviewer', text: topics.warehouse.question }],
     statements: [],
+    sentiments: [],
     presented: [],
     checkpoints: [],
     timeline: [],
@@ -130,11 +133,15 @@ function chooseQuestion(session, claims, turn) {
 }
 
 function recordSignal(session, signal, turn) {
-  if (!signal || !['demo', 'camera'].includes(signal.source)) return;
+  if (!signal || !['demo', 'camera', 'face'].includes(signal.source)) return;
   if (!Number.isFinite(signal.value)) return;
   const value = Math.max(0, Math.min(1, signal.value));
   const previous = session.timeline.at(-1);
   const sample = { turn, source: signal.source, value };
+  if (signal.source === 'face' || signal.source === 'demo') {
+    if (Number.isFinite(signal.valence)) sample.valence = Math.max(-1, Math.min(1, signal.valence));
+    else if (signal.source === 'face') return;
+  }
   session.timeline.push(sample);
   if (previous?.source === sample.source && previous.turn === turn - 1
     && value - previous.value >= 0.23) {
@@ -165,7 +172,10 @@ function composeReport(session) {
       usbDisclosed ? 'USB 수령을 시인했습니다.' : 'USB 수령을 시인하지 않았습니다.',
       accountsDisclosed ? '회계자료 조작 가담을 시인했습니다.' : '회계자료 조작 가담을 시인하지 않았습니다.',
     ],
-    notebook: { facts, statements: session.statements, hypotheses, checkpoints: session.checkpoints },
+    notebook: {
+      facts, statements: session.statements, hypotheses, checkpoints: session.checkpoints,
+      sentiments: session.sentiments,
+    },
     contradictions: session.contradictions,
   };
 }
@@ -173,6 +183,8 @@ function composeReport(session) {
 export function answer(session, reply, signal) {
   const turn = session.statementsTurn = (session.statementsTurn ?? 0) + 1;
   recordSignal(session, signal, turn);
+  const sentiment = { turn, ...analyzeSentiment(reply) };
+  session.sentiments.push(sentiment);
   const claims = updateNotes(session, reply, turn);
   session.chat.push({ speaker: 'player', text: reply });
   const message = turn === turnLimit ? null : chooseQuestion(session, claims, turn);
@@ -181,6 +193,7 @@ export function answer(session, reply, signal) {
     turn,
     message,
     timeline: session.timeline,
+    sentiment,
     notebook: {
       statements: session.statements.length,
       presented: session.presented.length,
@@ -188,4 +201,27 @@ export function answer(session, reply, signal) {
     },
     report: turn === turnLimit ? composeReport(session) : null,
   };
+}
+
+export async function interviewTurn(session, reply, signal, ask) {
+  const result = answer(session, reply, signal);
+  result.interviewer = ask && !result.message ? 'finished' : 'local';
+  if (!ask || !result.message || result.turn === turnLimit - 1) return result;
+
+  const exhibit = session.evidence.find(([id]) => result.message.startsWith('[' + id + ']'));
+  const prefix = exhibit ? '[' + exhibit[0] + '] ' + exhibit[1] + ' ' : '';
+  try {
+    const generated = await ask({
+      transcript: session.chat.slice(0, -1),
+      evidence: session.evidence.filter(([id]) => session.presented.includes(id))
+        .map(([id, text]) => ({ id, text })),
+      question: result.message.slice(prefix.length),
+    });
+    result.message = prefix + generated;
+    session.chat.at(-1).text = result.message;
+    result.interviewer = 'gemini';
+  } catch {
+    result.interviewer = 'fallback';
+  }
+  return result;
 }

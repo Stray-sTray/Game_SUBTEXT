@@ -1,13 +1,18 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { answer, playerBrief, startSession, turnLimit } from './case.mjs';
+import { interviewTurn, playerBrief, startSession, turnLimit } from './case.mjs';
+import { createInterviewer } from './interviewer.mjs';
 
 const port = Number(process.env.PORT ?? 4173);
+const host = process.env.HOST ?? '127.0.0.1';
+const ask = createInterviewer({ key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL });
 const sessions = new Map();
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/expression.js', ['expression.js', 'text/javascript; charset=utf-8']],
+  ['/speech.js', ['speech.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
@@ -37,7 +42,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(bytes);
     }
     if (req.method === 'GET' && path === '/api/case') {
-      return send(res, 200, { brief: playerBrief, turnLimit });
+      return send(res, 200, { brief: playerBrief, turnLimit, interviewer: ask ? 'gemini' : 'local' });
     }
     if (req.method === 'POST' && path === '/api/session') {
       const id = randomUUID();
@@ -58,18 +63,31 @@ const server = http.createServer(async (req, res) => {
       if (!session || Date.now() - session.started > 3_600_000) {
         return send(res, 404, { error: '세션이 만료되었습니다. 새 심문을 시작해 주세요.' });
       }
-      const turn = session.statementsTurn ?? 0;
       const reply = typeof payload.reply === 'string' ? payload.reply.trim() : '';
       if (!reply || reply.length > 600) {
         return send(res, 400, { error: '1~600자의 답변을 입력해 주세요.' });
       }
+      const pending = session.pending;
+      if (pending) {
+        if (pending.turn === payload.turn && pending.reply === reply) {
+          return send(res, 200, await pending.result);
+        }
+        return send(res, 409, { error: '앞선 답변을 처리 중입니다.' });
+      }
+      const turn = session.statementsTurn ?? 0;
       if (payload.turn === turn && session.lastReply === reply) return send(res, 200, session.lastResult);
       if (turn >= turnLimit || payload.turn !== turn + 1) {
         return send(res, 409, { error: '현재 답변 순서와 일치하지 않습니다.' });
       }
-      session.lastResult = answer(session, reply, payload.signal);
-      session.lastReply = reply;
-      return send(res, 200, session.lastResult);
+      const result = interviewTurn(session, reply, payload.signal, ask);
+      session.pending = { turn: payload.turn, reply, result };
+      try {
+        session.lastResult = await result;
+        session.lastReply = reply;
+        return send(res, 200, session.lastResult);
+      } finally {
+        session.pending = null;
+      }
     }
     return send(res, 404, { error: '페이지를 찾을 수 없습니다.' });
   } catch (error) {
@@ -78,6 +96,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(port, () => {
+server.listen(port, host, () => {
   console.log('SUBTEXT · http://localhost:' + server.address().port);
+  console.log('심문관 · ' + (ask ? 'Gemini 연결 설정됨' : '로컬 규칙'));
 });

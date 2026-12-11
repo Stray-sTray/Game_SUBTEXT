@@ -1,12 +1,19 @@
+import { expressionScores, loadFaceLandmarker } from './expression.js';
+import { setupSpeech } from './speech.js';
+
 const byId = id => document.getElementById(id);
 const video = byId('camera');
 const cameraButton = byId('camera-toggle');
 const cameraStatus = byId('camera-status');
-const sampleCanvas = document.createElement('canvas');
-sampleCanvas.width = 48;
-sampleCanvas.height = 36;
-const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
+const speech = setupSpeech({
+  input: byId('reply'),
+  mic: byId('voice-input'),
+  play: byId('speak-question'),
+  autoplay: byId('auto-speak'),
+  status: byId('speech-status'),
+});
 const demoSignal = [.16, .24, .55, .43, .37, .66, .50, .27];
+const demoValence = [.08, .01, -.34, -.12, -.04, -.22, -.18, .06];
 
 let sessionId;
 let limit = 8;
@@ -16,9 +23,10 @@ let stream;
 let sampleTimer;
 let pendingCamera = false;
 let cameraGeneration = 0;
-let previousFrame;
-let movement = 0;
-let turnPeak = 0;
+let detector;
+let lastVideoTime = -1;
+const samples = { count: 0, valenceSum: 0, arousalPeak: 0 };
+let configuredInterviewer = 'local';
 
 async function request(path, data) {
   const response = await fetch(path, data === undefined ? undefined : {
@@ -83,7 +91,27 @@ function formatTurn() {
 }
 
 function sourceLabel(source) {
+  if (source === 'face') return '웹캠 표정';
   return source === 'camera' ? '카메라 움직임' : '시뮬레이션';
+}
+
+function describeSentiment({ label, cues }) {
+  const name = { positive: '긍정', negative: '부정', mixed: '혼합', neutral: '중립' }[label];
+  return name + (cues.length ? ' · ' + cues.join(', ') : '');
+}
+
+function resetSamples() {
+  samples.count = 0;
+  samples.valenceSum = 0;
+  samples.arousalPeak = 0;
+}
+
+function setInterviewer(mode) {
+  byId('interviewer-mode').textContent = {
+    gemini: 'Gemini 심문관',
+    fallback: 'Gemini 응답 지연·오류 · 로컬 질문 사용',
+    local: '로컬 규칙 심문관',
+  }[mode];
 }
 
 function drawChart(canvas) {
@@ -100,51 +128,58 @@ function drawChart(canvas) {
   const top = 12;
   const bottom = height - 24;
   const x = turn => left + (right - left) * (turn - 1) / (limit - 1);
-  const y = value => bottom - (bottom - top) * value;
+  const y = value => bottom - (bottom - top) * (value + 1) / 2;
   context.font = '10px monospace';
   context.fillStyle = '#aeb6a8';
-  for (const line of [0, .5, 1]) {
-    context.fillText(line.toFixed(1), 5, y(line) + 3);
+  for (const line of [-1, 0, 1]) {
+    context.fillText(String(line), 5, y(line) + 3);
+    context.globalAlpha = line === 0 ? .6 : .25;
     context.fillRect(left, y(line), right - left, 1);
   }
+  context.globalAlpha = 1;
   context.textAlign = 'center';
   for (let turn = 1; turn <= limit; turn++) context.fillText(turn, x(turn), height - 6);
 
   timeline.forEach((sample, index) => {
     const previous = timeline[index - 1];
-    const color = sample.source === 'camera' ? '#9ec7a9' : '#e5af70';
-    if (previous?.source === sample.source && previous.turn + 1 === sample.turn) {
-      context.strokeStyle = color;
-      context.lineWidth = 2;
+    for (const [key, color] of [['value', '#e5af70'], ['valence', '#9ec7a9']]) {
+      if (!Number.isFinite(sample[key])) continue;
+      const prior = previous?.source === sample.source && previous.turn + 1 === sample.turn && previous[key];
+      if (Number.isFinite(prior)) {
+        context.strokeStyle = color;
+        context.setLineDash(sample.source === 'demo' ? [3, 3] : []);
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(x(previous.turn), y(prior));
+        context.lineTo(x(sample.turn), y(sample[key]));
+        context.stroke();
+      }
+      context.fillStyle = color;
       context.beginPath();
-      context.moveTo(x(previous.turn), y(previous.value));
-      context.lineTo(x(sample.turn), y(sample.value));
-      context.stroke();
+      context.arc(x(sample.turn), y(sample[key]), 3.5, 0, 2 * Math.PI);
+      context.fill();
     }
-    context.fillStyle = color;
-    context.beginPath();
-    context.arc(x(sample.turn), y(sample.value), 3.5, 0, 2 * Math.PI);
-    context.fill();
   });
 }
 
 function sampleCamera() {
-  if (video.readyState < 2) return;
-  sampleContext.drawImage(video, 0, 0, sampleCanvas.width, sampleCanvas.height);
-  const frame = sampleContext.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
-  if (previousFrame) {
-    let change = 0;
-    for (let i = 0; i < frame.length; i += 4) {
-      const difference = .2126 * (frame[i] - previousFrame[i])
-        + .7152 * (frame[i + 1] - previousFrame[i + 1])
-        + .0722 * (frame[i + 2] - previousFrame[i + 2]);
-      change += Math.abs(difference);
+  if (video.readyState < 2 || video.currentTime === lastVideoTime || byId('submit').disabled) return;
+  lastVideoTime = video.currentTime;
+  try {
+    const result = detector.detectForVideo(video, performance.now());
+    const sample = expressionScores(result.faceBlendshapes[0]?.categories);
+    if (!sample) {
+      cameraStatus.textContent = '얼굴을 찾는 중';
+      return;
     }
-    movement = Math.min(1, change / (frame.length / 4) / 30);
-    turnPeak = Math.max(turnPeak, movement);
-    cameraStatus.textContent = '움직임 ' + movement.toFixed(2);
+    samples.count++;
+    samples.valenceSum += sample.valence;
+    samples.arousalPeak = Math.max(samples.arousalPeak, sample.arousal);
+    cameraStatus.textContent = '쾌·불쾌 ' + sample.valence.toFixed(2)
+      + '  ·  활성 ' + sample.arousal.toFixed(2);
+  } catch {
+    stopCamera('표정 추적을 중단했습니다 · 시뮬레이션 모드');
   }
-  previousFrame = frame;
 }
 
 function stopCamera(status = '시뮬레이션 신호') {
@@ -155,9 +190,10 @@ function stopCamera(status = '시뮬레이션 신호') {
   stream = null;
   video.srcObject = null;
   video.hidden = true;
-  previousFrame = null;
-  turnPeak = 0;
-  movement = 0;
+  detector?.close();
+  detector = null;
+  lastVideoTime = -1;
+  resetSamples();
   cameraStatus.textContent = status;
   cameraButton.textContent = '카메라 켜기';
   cameraButton.disabled = false;
@@ -168,7 +204,7 @@ cameraButton.addEventListener('click', async () => {
     stopCamera();
     return;
   }
-  if (!navigator.mediaDevices?.getUserMedia || !sampleContext) {
+  if (!navigator.mediaDevices?.getUserMedia) {
     stopCamera('카메라를 사용할 수 없어 시뮬레이션 중입니다.');
     return;
   }
@@ -190,18 +226,43 @@ cameraButton.addEventListener('click', async () => {
     video.hidden = false;
     await video.play();
     if (generation !== cameraGeneration) return;
+    cameraStatus.textContent = '표정 분석 모델을 불러오는 중';
+    const loaded = await loadFaceLandmarker();
+    if (generation !== cameraGeneration) {
+      loaded.close();
+      return;
+    }
+    detector = loaded;
     pendingCamera = false;
     cameraButton.textContent = '카메라 끄기';
-    cameraStatus.textContent = '움직임 측정 중';
+    cameraStatus.textContent = '표정을 확인하는 중';
     sampleTimer = setInterval(sampleCamera, 160);
   } catch {
-    if (generation === cameraGeneration) stopCamera('카메라를 사용할 수 없어 시뮬레이션 중입니다.');
+    if (generation === cameraGeneration) {
+      stopCamera('카메라 또는 표정 모델을 사용할 수 없어 시뮬레이션 중입니다.');
+    }
   }
 });
-window.addEventListener('pagehide', () => stopCamera());
+window.addEventListener('pagehide', () => {
+  stopCamera();
+  speech.stop();
+});
+
+function turnSignal() {
+  if (!stream && !pendingCamera) {
+    return { source: 'demo', value: demoSignal[completed], valence: demoValence[completed] };
+  }
+  if (!samples.count) return null;
+  return {
+    source: 'face',
+    value: samples.arousalPeak,
+    valence: samples.valenceSum / samples.count,
+  };
+}
 
 function finish(report) {
   stopCamera();
+  speech.stop();
   byId('verdict').textContent = report.verdict;
   byId('truth').textContent = report.truth;
   fillList('hypotheses', [
@@ -209,12 +270,20 @@ function finish(report) {
     ...report.contradictions.map(item => item.text + ' · ' + item.earlier + '턴과 ' + item.turn + '턴'),
   ]);
   fillList('outcome', report.outcome);
-  fillList('signal-values', timeline.map(item => item.turn + '턴 · ' + sourceLabel(item.source)
-    + ' ' + item.value.toFixed(2)));
+  const samplesByTurn = new Map(timeline.map(sample => [sample.turn, sample]));
+  fillList('signal-values', Array.from({ length: limit }, (_, index) => {
+    const turn = index + 1;
+    const item = samplesByTurn.get(turn);
+    if (!item) return turn + '턴 · 측정값 없음';
+    const valence = item.valence === undefined ? '' : ' · 쾌·불쾌 ' + item.valence.toFixed(2);
+    return turn + '턴 · ' + sourceLabel(item.source) + ' · 활성 ' + item.value.toFixed(2) + valence;
+  }));
   fillList('checkpoints', report.notebook.checkpoints.length
     ? report.notebook.checkpoints.map(item => item.turn + '턴 · ' + sourceLabel(item.source)
       + ' +' + item.change.toFixed(2) + ' · ' + item.question)
     : ['급상승 체크포인트가 없습니다.']);
+  fillList('sentiment-results', report.notebook.sentiments
+    .map(item => item.turn + '턴 · ' + describeSentiment(item)));
   byId('report-json').textContent = JSON.stringify(report.notebook, null, 2);
   show('result', '심문 종료');
   drawChart(byId('report-chart'));
@@ -231,10 +300,13 @@ byId('start').addEventListener('click', async () => {
     timeline = [];
     byId('messages').replaceChildren();
     byId('reply').value = '';
+    byId('latest-sentiment').textContent = '';
     formatTurn();
     showNotes({ statements: 0, presented: 0, checkpoints: 0 });
+    setInterviewer(configuredInterviewer);
     show('room', '심문 진행 중');
     addMessage('interviewer', session.opening);
+    speech.setQuestion(session.opening);
     drawChart(byId('live-chart'));
     byId('room-title').focus();
   } catch (error) {
@@ -257,23 +329,27 @@ byId('answer-form').addEventListener('submit', async event => {
   }
   input.readOnly = true;
   submit.disabled = true;
+  submit.textContent = '진술 처리 중…';
+  speech.setSubmitting(true);
   sayError(null);
   try {
-    const signal = stream && previousFrame
-      ? { source: 'camera', value: turnPeak }
-      : { source: 'demo', value: demoSignal[completed] };
-    const result = await request('/api/answer', { id: sessionId, turn: completed + 1, reply, signal });
-    turnPeak = movement;
+    const result = await request('/api/answer', {
+      id: sessionId, turn: completed + 1, reply, signal: turnSignal(),
+    });
+    resetSamples();
     completed = result.turn;
     timeline = result.timeline;
     addMessage('player', reply);
     input.value = '';
     showNotes(result.notebook);
+    byId('latest-sentiment').textContent = '최근 진술 · ' + describeSentiment(result.sentiment);
     if (result.report) {
       finish(result.report);
     } else {
+      if (result.turn < limit - 1) setInterviewer(result.interviewer);
       formatTurn();
       addMessage('interviewer', result.message);
+      speech.setQuestion(result.message);
       drawChart(byId('live-chart'));
       input.focus();
     }
@@ -282,6 +358,8 @@ byId('answer-form').addEventListener('submit', async event => {
   } finally {
     input.readOnly = false;
     submit.disabled = false;
+    submit.textContent = '진술 제출 ↗';
+    speech.setSubmitting(false);
   }
 });
 
@@ -296,8 +374,10 @@ for (const id of ['live-chart', 'report-chart']) {
   new ResizeObserver(() => drawChart(canvas)).observe(canvas);
 }
 
-request('/api/case').then(({ brief, turnLimit }) => {
+request('/api/case').then(({ brief, turnLimit, interviewer }) => {
   limit = turnLimit;
+  configuredInterviewer = interviewer;
+  byId('gemini-notice').hidden = interviewer !== 'gemini';
   byId('case-id').textContent = brief.id;
   const titleWords = brief.title.split(' ');
   byId('case-title').replaceChildren(titleWords[0], document.createElement('br'), ' ' + titleWords.slice(1).join(' '));
