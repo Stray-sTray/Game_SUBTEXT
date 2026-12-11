@@ -9,7 +9,7 @@ const recognitionErrors = {
 };
 
 export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, preview, submit,
-  cloudOption, transcribe }, browser = window) {
+  cloudOption, transcribe, onVoiceUpdate }, browser = window) {
   const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
   const synthesis = browser.speechSynthesis;
   const Utterance = browser.SpeechSynthesisUtterance;
@@ -211,7 +211,7 @@ export function setupSpeech({ input, mic, play, autoplay, liveToggle, status, pr
         };
       }
       const end = () => endListening(active);
-      active.capture = captureVoice(browser, { record, onLimit: end, onSilence: end });
+      active.capture = captureVoice(browser, { record, onLimit: end, onSilence: end, onUpdate: onVoiceUpdate });
       function begin(recordingReady = false) {
         if (recognition !== active || active.finishing) return;
         active.recordingReady = recordingReady;

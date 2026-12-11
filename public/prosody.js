@@ -65,10 +65,11 @@ export function recordingType(browser) {
     .find(type => browser.MediaRecorder?.isTypeSupported?.(type));
 }
 
-export function captureVoice(browser, { record = false, onLimit, onSilence } = {}) {
+export function captureVoice(browser, { record = false, onLimit, onSilence, onUpdate } = {}) {
   const AudioContext = browser.AudioContext ?? browser.webkitAudioContext;
   if (!AudioContext || !browser.navigator?.mediaDevices?.getUserMedia) return null;
   const frames = [];
+  const recentFrames = [];
   let context;
   let stream;
   let timer;
@@ -84,6 +85,7 @@ export function captureVoice(browser, { record = false, onLimit, onSilence } = {
     stopped = true;
     clearInterval(timer);
     clearTimeout(recordingTimer);
+    onUpdate?.(null);
     function releaseTracks() {
       stream?.getTracks().forEach(track => track.stop());
     }
@@ -139,11 +141,17 @@ export function captureVoice(browser, { record = false, onLimit, onSilence } = {
       const startedAt = Date.now();
       let lastVoice = 0;
       let voicedFrames = 0;
+      let updateFrame = 0;
       timer = setInterval(() => {
-        if (context.state !== 'running' || frames.length >= 1500) return;
+        if (context.state !== 'running') return;
         analyser.getFloatTimeDomainData(samples);
         const frame = voiceFrame(samples, context.sampleRate);
-        if (frame) frames.push(frame);
+        if (frame && frames.length < 1500) frames.push(frame);
+        if (onUpdate) {
+          recentFrames.push(frame);
+          if (recentFrames.length > 24) recentFrames.shift();
+          if (++updateFrame % 4 === 0) onUpdate(summarizeVoice(recentFrames.filter(Boolean)));
+        }
         if (recorder?.state !== 'recording' || !onSilence) return;
         const now = Date.now();
         if (frame && Number.isFinite(frame.pitch) && frame.db > -51) {

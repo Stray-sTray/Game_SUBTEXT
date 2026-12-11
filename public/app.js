@@ -1,4 +1,5 @@
 import { createValenceCalibration, expressionScores, loadFaceLandmarker } from './expression.js';
+import { createLiveAffect } from './live-affect.js';
 import { recordingType } from './prosody.js';
 import { setupSpeech } from './speech.js';
 
@@ -6,6 +7,14 @@ const byId = id => document.getElementById(id);
 const video = byId('camera');
 const cameraButton = byId('camera-toggle');
 const cameraStatus = byId('camera-status');
+const liveAffect = createLiveAffect({
+  plot: byId('affect-plot'),
+  marker: byId('affect-marker'),
+  label: byId('affect-label'),
+  arousal: byId('affect-arousal'),
+  valence: byId('affect-valence'),
+  source: byId('affect-source'),
+});
 const speech = setupSpeech({
   input: byId('reply'),
   mic: byId('voice-input'),
@@ -17,6 +26,7 @@ const speech = setupSpeech({
   submit: () => byId('answer-form').requestSubmit(),
   cloudOption: byId('cloud-stt'),
   transcribe: transcribeVoice,
+  onVoiceUpdate: liveAffect.setVoice,
 });
 const demoSignal = [.16, .24, .55, .43, .37, .66, .50, .27];
 const demoValence = [.08, .01, -.34, -.12, -.04, -.22, -.18, .06];
@@ -197,12 +207,13 @@ function drawChart(canvas) {
 }
 
 function sampleCamera() {
-  if (video.readyState < 2 || video.currentTime === lastVideoTime || byId('submit').disabled) return;
+  if (video.readyState < 2 || video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
   try {
     const result = detector.detectForVideo(video, performance.now());
     const sample = expressionScores(result.faceBlendshapes[0]?.categories);
     if (!sample) {
+      liveAffect.setFace(null);
       cameraStatus.textContent = '얼굴을 찾는 중';
       return;
     }
@@ -211,12 +222,13 @@ function sampleCamera() {
       cameraStatus.textContent = 'Valence 기준을 맞추는 중 · 평소 표정을 유지해 주세요';
       return;
     }
+    liveAffect.setFace({ activation: sample.arousal, valence });
+    cameraStatus.textContent = '표정 추적 중';
+    if (byId('submit').disabled) return;
     samples.count++;
     samples.valenceSum += valence;
     if (Math.abs(valence) > Math.abs(samples.valencePeak)) samples.valencePeak = valence;
     samples.arousalPeak = Math.max(samples.arousalPeak, sample.arousal);
-    cameraStatus.textContent = 'Valence ' + valence.toFixed(2)
-      + '  ·  Arousal ' + sample.arousal.toFixed(2);
   } catch {
     stopCamera('표정 추적을 중단했습니다 · 시뮬레이션 모드');
   }
@@ -235,6 +247,7 @@ function stopCamera(status = '시뮬레이션 신호') {
   lastVideoTime = -1;
   calibrateValence = createValenceCalibration();
   resetSamples();
+  liveAffect.setFace(null);
   cameraStatus.textContent = status;
   cameraButton.textContent = '카메라 켜기';
   cameraButton.disabled = false;

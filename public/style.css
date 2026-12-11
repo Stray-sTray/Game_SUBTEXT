@@ -114,3 +114,43 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .78rem/1.55 var(--mo
   .panel { padding: 17px; }
   main { width: calc(100% - 28px); }
 }
+.affect-label { margin: 0 0 12px; font-weight: 700; }
+.affect-values { display: flex; gap: 18px; margin: 0 0 14px; }
+.affect-values div { display: flex; align-items: baseline; gap: 7px; }
+.affect-values dt, .affect-axes { color: var(--muted); font-size: .76rem; }
+.affect-values dd { margin: 0; color: var(--accent); font-variant-numeric: tabular-nums; }
+.affect-axes { display: grid; gap: 4px; }
+.affect-axes > span:last-child { justify-self: end; }
+.affect-plot {
+  position: relative;
+  min-height: 120px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  justify-items: start;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(to bottom, transparent var(--arousal-line), var(--line) var(--arousal-line),
+      var(--line) calc(var(--arousal-line) + 1px), transparent calc(var(--arousal-line) + 1px)),
+    linear-gradient(to right, #241c1a 0 calc(50% - var(--neutral-width) / 2),
+      #262a25 calc(50% - var(--neutral-width) / 2) calc(50% + var(--neutral-width) / 2),
+      #1a2621 calc(50% + var(--neutral-width) / 2));
+}
+.affect-plot > span { padding: 7px 8px; align-self: start; }
+.affect-plot > span:nth-child(even) { justify-self: end; }
+.affect-plot > span:nth-child(n + 3) { align-self: end; }
+.affect-marker {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  transition: left .14s linear, top .14s linear;
+}
+.affect-source { margin: 7px 0 0; }
+@media (prefers-reduced-motion: reduce) {
+  .affect-marker { transition: none; }
+}

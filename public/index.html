@@ -59,6 +59,24 @@
           </form>
         </div>
         <aside class="sidebar">
+          <section class="panel affect-panel" aria-labelledby="affect-title">
+            <h2 id="affect-title">실시간 감정 추정</h2>
+            <p class="affect-label" id="affect-label">측정 대기 중</p>
+            <dl class="affect-values">
+              <div><dt>Arousal</dt><dd id="affect-arousal">—</dd></div>
+              <div><dt>Valence</dt><dd id="affect-valence">—</dd></div>
+            </dl>
+            <div class="affect-axes" aria-hidden="true">
+              <span>Arousal ↑</span>
+              <div class="affect-plot" id="affect-plot">
+                <span>긴장·불안</span><span>기쁨·들뜸</span>
+                <span>불편·침체</span><span>안정·만족</span>
+                <i id="affect-marker" class="affect-marker" hidden></i>
+              </div>
+              <span>Valence →</span>
+            </div>
+            <p class="small muted affect-source" id="affect-source">카메라를 켜거나 마이크로 답하면 표시됩니다.</p>
+          </section>
           <section class="panel">
             <h2>반응 기록</h2>
             <div class="preview">
