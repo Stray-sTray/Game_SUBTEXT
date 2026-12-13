@@ -1,5 +1,5 @@
 const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/';
-const defaultModel = 'gemini-3.5-flash-lite';
+const defaultModel = 'gemini-2.5-flash';
 
 const instruction = [
   '당신은 한국어 서스펜스 게임 SUBTEXT의 심문관입니다. 상대는 윤재현입니다.',

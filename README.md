@@ -21,7 +21,7 @@ $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Gemini
 npm start
 ```
 
-서버를 이미 실행 중이라면 `Ctrl+C`로 중지한 뒤 위 명령을 실행합니다. 키는 현재 PowerShell 세션에만 설정됩니다. 기본 모델은 `gemini-3.5-flash-lite`이며, 다른 Gemini 모델을 쓰려면 `GEMINI_MODEL`에 모델 ID를 설정합니다.
+서버를 이미 실행 중이라면 `Ctrl+C`로 중지한 뒤 위 명령을 실행합니다. 키는 현재 PowerShell 세션에만 설정됩니다. 기본 요청 모델 ID는 `gemini-2.5-flash`이며, 다른 Gemini 모델을 쓰려면 `GEMINI_MODEL`에 모델 ID를 설정합니다. Google은 이 ID로 들어오는 요청을 `gemini-3.5-flash-lite`로 자동 연결합니다. [Google 모델 종료 안내](https://ai.google.dev/gemini-api/docs/deprecations#gemini-2.5-flash-deprecated-models)
 
 Gemini는 심문관에게 공개된 증거, 진술, 턴별 반응 요약을 받아 후속 질문을 만듭니다. 반응이 크게 바뀌거나 진술에 부정적 표현이 나오면 질문을 한 지점에 집중하고, 질문 문구와 음성 재생 속도를 조정합니다. 첫 질문, 마지막 질문, 최종 판단은 시나리오에서 처리합니다. 키가 없거나 API 요청이 실패해도 로컬 질문과 음성 재생에 반응 요약이 반영됩니다. 질문 생성 요청에는 원본 오디오·영상, 플레이어용 브리핑, 사건의 실제 경위를 포함하지 않습니다.
 
